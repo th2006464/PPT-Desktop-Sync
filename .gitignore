@@ -1,0 +1,10 @@
+**/bin/
+**/obj/
+dist/
+.publish/
+.vs/
+*.user
+config.json
+sync-state.json
+*.log
+*.log.1

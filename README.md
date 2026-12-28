@@ -2,7 +2,7 @@
 
 Windows 系统托盘小工具：定时扫描指定 SMB 共享目录，将 PowerPoint 文件**单向复制/更新**到当前登录用户的桌面。支持配置 SMB 路径、用户名、密码并安全保存。
 
-> 当前仓库首先提供开发需求与技术规格（README）；不代表 EXE 已实现。
+> v0.1.0：下载 [Releases](https://github.com/th2006464/PPT-Desktop-Sync/releases/latest) 中的单文件 EXE，放在固定目录后双击运行。首次打开设置，保存后在通知区域后台同步。无需 Office 或额外安装 .NET 8。实机验收范围见 [开发与测试](docs/DEVELOPMENT.md)。
 
 ## 1. 目标与范围
 
@@ -13,7 +13,7 @@ Windows 系统托盘小工具：定时扫描指定 SMB 共享目录，将 PowerP
 - 新增或更新的文件自动同步到**当前登录用户真实桌面路径**（包括桌面重定向/OneDrive）。不修改、不删除 SMB 上的源文件。
 - 支持单击/双击图标打开设置，右键菜单“开始同步 / 暂停同步 / 立即同步 / 设置 / 查看日志 / 退出”。
 - 无须运行 Windows 服务；以当前用户会话运行，普通场景不要求管理员权限。
-- 开发版优先支持 Windows 10/11 x64；Windows 7 不在 .NET 8 版本支持范围内。
+- 支持 Windows 10 1809 及更新版本、Windows 11（内置 .NET Framework 4.7.2 或更新 4.x）。不打包运行时，单 EXE 目标小于 5 MB；不支持 Windows 7。
 
 ## 2. 交互和状态
 
@@ -73,13 +73,13 @@ PPT-Desktop-Sync
 
 ## 3. 技术选型
 
-- C# + .NET 8 + Windows Forms（WinForms），Windows 10/11 x64。
+- C# + .NET Framework 4.7.2 + Windows Forms（WinForms），使用 Windows 自带框架。
 - `NotifyIcon` + `ContextMenuStrip` 常驻通知区；`ApplicationContext` 管理无主窗口生命周期。
-- 后台扫描使用 `PeriodicTimer` / `Task` + `CancellationToken`，扫描互斥，避免重复运行和卡顿 UI。
-- Windows SMB 使用原生 UNC 路径 + Win32 `WNetAddConnection2`（必要时）建立指定凭据的连接；使用当前凭据时直接访问 UNC。
+- 后台扫描使用 WinForms Timer 调度 `Task` + `CancellationToken`，扫描互斥，避免重复运行和卡顿 UI。
+- Windows SMB 使用原生 UNC 路径；当前身份直接读取，指定账号通过 `LogonUser(LOGON32_LOGON_NEW_CREDENTIALS)` 和 `WindowsIdentity.RunImpersonated` 建立独立的出站认证上下文，不映射盘符或断开其他应用的连接。
 - 配置使用 `%LOCALAPPDATA%\PPT-Desktop-Sync\config.json`；日志和同步状态也放在该用户目录。
-- 凭据首选 **Windows Credential Manager（凭据管理器）** 中的 Generic Credential，由当前用户上下文存取；保存目标名例如 `PPT-Desktop-Sync:<profile-id>`。不使用可逆明文 JSON；若选 DPAPI（CurrentUser）作为替代，也必须限制文件 ACL，禁止跨用户解密。
-- 发布自包含单文件 EXE（`win-x64`），运行不依赖目标机器预装 .NET；不需要安装 Office。
+- 凭据首选 **Windows Credential Manager（凭据管理器）** 中的 Generic Credential，由当前用户上下文存取；保存目标名为 `PPT-Desktop-Sync:<路径及账号的哈希>`。不使用可逆明文 JSON；若选 DPAPI（CurrentUser）作为替代，也必须限制文件 ACL，禁止跨用户解密。
+- 发布单文件 AnyCPU WinForms EXE（Windows x64 原生运行），只依赖系统自带的 .NET Framework，不需要安装 Office。
 - 用户登录自启：优先当前用户 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 或用户计划任务，不能用 SYSTEM 启动后再猜测桌面。
 
 ## 4. 本地设置格式（示例）
@@ -89,21 +89,18 @@ PPT-Desktop-Sync
   "schemaVersion": 1,
   "sourcePath": "\\\\fileserver\\share\\PPT",
   "authMode": "explicit",
-  "username": "GARCHINA\\employee",
-  "credentialTarget": "PPT-Desktop-Sync:default",
+  "username": "DOMAIN\\employee",
   "saveCredential": true,
   "targetMode": "desktop",
-  "targetSubfolder": "",
+  "targetPath": "",
   "scanIntervalSeconds": 60,
   "includeSubfolders": false,
   "overwriteUpdatedFiles": true,
-  "autoStartOnLogin": true,
-  "syncOnStartup": true,
-  "deleteLocalWhenSourceDeleted": false
+  "autoStartOnLogin": true
 }
 ```
 
-**重要：** `credentialTarget` 只是凭据管理器条目名称，不能保存密码本身；任何示例、测试文件、Issue、日志均不能包含真实凭据。项目 `.gitignore` 排除本地配置、日志、缓存和构建结果。
+**重要：** 凭据管理器条目名称根据共享路径及用户名计算，不写入密码本身；任何示例、测试文件、Issue、日志均不能包含真实凭据。项目 `.gitignore` 排除本地配置、日志、缓存和构建结果。
 
 ## 5. SMB 身份验证与安全规则
 
@@ -169,7 +166,7 @@ PPT-Desktop-Sync/
 - [ ] 手动暂停、恢复、退出时没有重复扫描或残留临时文件。
 - [ ] 同用户重复启动不会创建两个同步实例。
 - [ ] 密码不出现在配置文件、日志、异常弹窗或 Git 提交中。
-- [ ] 可在干净的 Windows 10/11 x64 上使用单文件 EXE，无须预装 .NET 或 Office。
+- [ ] 可在 Windows 10 1809+ / Win11 上使用单文件 EXE，无须额外安装 .NET Framework 或 Office。
 
 ## 9. MVP 开发顺序
 
